@@ -1,4 +1,4 @@
-# SwipeClean
+# Clean Slate
 
 Tinder-style camera roll cleaner for Android.
 
@@ -10,6 +10,6 @@ Tinder-style camera roll cleaner for Android.
 - Your progress is saved, so sorted photos don't show up again.
 
 ## Install
-Every push to `main` builds the app with GitHub Actions. Open the latest Release on your phone, download `SwipeClean.apk`, and open it (allow installs from your browser if Android asks). Newer releases install over the old one.
+Every push to `main` builds the app with GitHub Actions. Open the latest Release on your phone, download `CleanSlate.apk`, and open it (allow installs from your browser if Android asks). Newer releases install over the old one.
 
 Requires Android 11 or newer.

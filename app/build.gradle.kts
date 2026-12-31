@@ -7,11 +7,11 @@ plugins {
 val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
 
 android {
-    namespace = "com.swipeclean.app"
+    namespace = "com.cleanslate.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.swipeclean.app"
+        applicationId = "com.cleanslate.app"
         minSdk = 30
         targetSdk = 35
         versionCode = buildNumber

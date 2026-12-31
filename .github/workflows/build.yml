@@ -27,18 +27,18 @@ jobs:
         run: gradle :app:assembleRelease --no-daemon
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk SwipeClean.apk
+        run: cp app/build/outputs/apk/release/app-release.apk CleanSlate.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SwipeClean
-          path: SwipeClean.apk
+          name: CleanSlate
+          path: CleanSlate.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: SwipeClean 1.0.${{ github.run_number }}
-          body: Download SwipeClean.apk below and open it on your phone to install or update.
-          files: SwipeClean.apk
+          name: Clean Slate 1.0.${{ github.run_number }}
+          body: Download CleanSlate.apk below and open it on your phone to install or update.
+          files: CleanSlate.apk
           make_latest: true

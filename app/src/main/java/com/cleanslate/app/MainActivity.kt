@@ -1,4 +1,4 @@
-package com.swipeclean.app
+package com.cleanslate.app
 
 import android.Manifest
 import android.app.Activity
@@ -135,7 +135,7 @@ fun PermissionScreen(onAllow: () -> Unit) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("SwipeClean", fontSize = 36.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        Text("Clean Slate", fontSize = 36.sp, fontWeight = FontWeight.Bold, color = Color.White)
         Spacer(Modifier.height(12.dp))
         Text(
             "Swipe left to delete, right to save, up for maybe. Nothing is deleted until you review and confirm.",
@@ -158,7 +158,7 @@ fun SwipeScreen(vm: PhotoViewModel, onReview: () -> Unit) {
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(if (vm.sortingMaybes) "Sorting maybes" else "SwipeClean", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(if (vm.sortingMaybes) "Sorting maybes" else "Clean Slate", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Text("${queue.size} left", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
             }
             Button(onClick = onReview, colors = ButtonDefaults.buttonColors(containerColor = SurfaceC)) {

@@ -11,8 +11,8 @@
         android:allowBackup="true"
         android:icon="@drawable/ic_launcher"
         android:roundIcon="@drawable/ic_launcher"
-        android:label="SwipeClean"
-        android:theme="@style/Theme.SwipeClean">
+        android:label="Clean Slate"
+        android:theme="@style/Theme.CleanSlate">
         <activity
             android:name=".MainActivity"
             android:exported="true">

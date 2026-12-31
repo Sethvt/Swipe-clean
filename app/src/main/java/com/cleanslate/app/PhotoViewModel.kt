@@ -1,4 +1,4 @@
-package com.swipeclean.app
+package com.cleanslate.app
 
 import android.app.Application
 import android.content.ContentUris
