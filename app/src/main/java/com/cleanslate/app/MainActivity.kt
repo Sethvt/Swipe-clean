@@ -16,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -73,7 +75,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(background = Bg, surface = SurfaceC, primary = KeepGreen)) {
-                Surface(Modifier.fillMaxSize(), color = Bg) { App() }
+                Box(Modifier.fillMaxSize().background(Bg)) {
+                    Image(
+                        painter = painterResource(R.drawable.app_bg),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Surface(Modifier.fillMaxSize(), color = Color.Transparent) { App() }
+                }
             }
         }
     }
@@ -236,7 +246,7 @@ fun RoundButton(icon: ImageVector, tint: Color, sizeDp: Int, enabled: Boolean = 
 
 @Composable
 fun PhotoCard(photo: Photo, modifier: Modifier = Modifier) {
-    Box(modifier.clip(RoundedCornerShape(24.dp)).background(SurfaceC)) {
+    Box(modifier.clip(RoundedCornerShape(24.dp)).background(Color.Black.copy(alpha = 0.45f))) {
         AsyncImage(model = photo.uri, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
     }
 }
@@ -339,7 +349,7 @@ fun ReviewScreen(vm: PhotoViewModel, onBack: () -> Unit, onSortMaybes: () -> Uni
             TextButton(onClick = { confirmStartOver = true }) { Text("Start over", color = Color.White.copy(alpha = 0.6f)) }
         }
 
-        TabRow(selectedTabIndex = tab, containerColor = Bg, contentColor = current.color()) {
+        TabRow(selectedTabIndex = tab, containerColor = Color.Black.copy(alpha = 0.35f), contentColor = current.color()) {
             piles.forEachIndexed { i, p ->
                 Tab(selected = tab == i, onClick = { tab = i }, text = {
                     Text("${p.label()} (${vm.count(p)})", color = if (tab == i) p.color() else Color.White.copy(alpha = 0.6f))
