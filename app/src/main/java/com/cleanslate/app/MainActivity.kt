@@ -20,7 +20,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -52,6 +57,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -109,6 +115,7 @@ fun App(vm: PhotoViewModel = viewModel()) {
     val ctx = LocalContext.current
     var access by remember { mutableStateOf(hasAccess(ctx)) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
+    var duplicates by rememberSaveable { mutableStateOf(false) }
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         access = hasAccess(ctx)
@@ -123,11 +130,20 @@ fun App(vm: PhotoViewModel = viewModel()) {
     when {
         !access -> PermissionScreen { permLauncher.launch(permissionsToRequest()) }
         !vm.loaded -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+        duplicates -> {
+            BackHandler { duplicates = false }
+            DuplicatesScreen(
+                vm = vm,
+                onBack = { duplicates = false },
+                onReviewDelete = { duplicates = false; reviewing = true }
+            )
+        }
         reviewing -> {
             BackHandler { reviewing = false }
             ReviewScreen(
                 vm = vm,
                 onBack = { reviewing = false },
+                onDuplicates = { duplicates = true },
                 onSortMaybes = { vm.startSortingMaybes(); reviewing = false }
             )
         }
@@ -245,9 +261,12 @@ fun RoundButton(icon: ImageVector, tint: Color, sizeDp: Int, enabled: Boolean = 
 }
 
 @Composable
-fun PhotoCard(photo: Photo, modifier: Modifier = Modifier) {
+fun PhotoCard(photo: Photo, modifier: Modifier = Modifier, zoom: ZoomState? = null) {
     Box(modifier.clip(RoundedCornerShape(24.dp)).background(Color.Black.copy(alpha = 0.45f))) {
-        AsyncImage(model = photo.uri, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+        AsyncImage(
+            model = photo.uri, contentDescription = null, contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize().then(if (zoom != null) Modifier.zoomed(zoom) else Modifier)
+        )
     }
 }
 
@@ -255,6 +274,7 @@ fun PhotoCard(photo: Photo, modifier: Modifier = Modifier) {
 fun SwipeCard(photo: Photo, fling: Pile?, onDecide: (Pile) -> Unit) {
     val scope = rememberCoroutineScope()
     val offset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    val zoom = remember { ZoomState() }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val w = constraints.maxWidth.toFloat()
@@ -282,9 +302,47 @@ fun SwipeCard(photo: Photo, fling: Pile?, onDecide: (Pile) -> Unit) {
             Modifier.fillMaxSize()
                 .offset { IntOffset(o.x.roundToInt(), o.y.roundToInt()) }
                 .graphicsLayer { rotationZ = o.x / 40f }
+                .pointerInput(photo.id) { detectTapGestures(onDoubleTap = { zoom.toggle(it, size) }) }
                 .pointerInput(photo.id) {
-                    detectDragGestures(
-                        onDragEnd = {
+                    // One finger swipes the card; two fingers zoom. While zoomed, one finger pans the
+                    // photo instead of swiping, and a gesture that ever used two fingers never swipes.
+                    val slop = viewConfiguration.touchSlop
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        var swiping = false
+                        var pinched = false
+                        var travel = Offset.Zero
+                        do {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.count { it.pressed }
+                            if (pressed >= 2) {
+                                pinched = true
+                                if (swiping) {
+                                    swiping = false
+                                    scope.launch { offset.animateTo(Offset.Zero, tween(150)) }
+                                }
+                                zoom.transform(event.calculateZoom(), event.calculatePan(), event.calculateCentroid(), size)
+                                event.changes.forEach { it.consume() }
+                            } else if (pressed == 1 && !pinched) {
+                                val pan = event.calculatePan()
+                                if (zoom.zoomed) {
+                                    if (pan != Offset.Zero) {
+                                        zoom.pan(pan, size)
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                } else {
+                                    if (!swiping) {
+                                        travel += pan
+                                        if (travel.getDistance() > slop) swiping = true
+                                    }
+                                    if (swiping) {
+                                        event.changes.forEach { it.consume() }
+                                        scope.launch { offset.snapTo(offset.value + pan) }
+                                    }
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                        if (swiping) {
                             scope.launch {
                                 val v = offset.value
                                 when {
@@ -294,15 +352,13 @@ fun SwipeCard(photo: Photo, fling: Pile?, onDecide: (Pile) -> Unit) {
                                     else -> offset.animateTo(Offset.Zero, tween(200))
                                 }
                             }
-                        },
-                        onDragCancel = { scope.launch { offset.animateTo(Offset.Zero, tween(200)) } }
-                    ) { change, drag ->
-                        change.consume()
-                        scope.launch { offset.snapTo(offset.value + drag) }
+                        } else if (offset.value != Offset.Zero) {
+                            scope.launch { offset.animateTo(Offset.Zero, tween(200)) }
+                        }
                     }
                 }
         ) {
-            PhotoCard(photo, Modifier.fillMaxSize())
+            PhotoCard(photo, Modifier.fillMaxSize(), zoom)
             Stamp("DELETE", DeleteRed, deleteAlpha, Modifier.align(Alignment.TopEnd).padding(24.dp))
             Stamp("SAVE", KeepGreen, keepAlpha, Modifier.align(Alignment.TopStart).padding(24.dp))
             Stamp("MAYBE", MaybeYellow, maybeAlpha, Modifier.align(Alignment.BottomCenter).padding(32.dp))
@@ -327,7 +383,7 @@ fun Stamp(text: String, color: Color, alpha: Float, modifier: Modifier) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReviewScreen(vm: PhotoViewModel, onBack: () -> Unit, onSortMaybes: () -> Unit) {
+fun ReviewScreen(vm: PhotoViewModel, onBack: () -> Unit, onDuplicates: () -> Unit, onSortMaybes: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val piles = listOf(Pile.DELETE, Pile.MAYBE, Pile.KEEP)
     val current = piles[tab]
@@ -346,6 +402,7 @@ fun ReviewScreen(vm: PhotoViewModel, onBack: () -> Unit, onSortMaybes: () -> Uni
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White) }
             Text("Review", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = onDuplicates) { Text("Duplicates", color = Color.White) }
             TextButton(onClick = { confirmStartOver = true }) { Text("Start over", color = Color.White.copy(alpha = 0.6f)) }
         }
 
@@ -413,13 +470,24 @@ fun ReviewScreen(vm: PhotoViewModel, onBack: () -> Unit, onSortMaybes: () -> Uni
     }
 
     selected?.let { photo ->
-        Dialog(onDismissRequest = { selected = null }) {
-            Column(Modifier.clip(RoundedCornerShape(20.dp)).background(SurfaceC).padding(12.dp)) {
-                AsyncImage(
-                    model = photo.uri, contentDescription = null, contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp).clip(RoundedCornerShape(12.dp))
+        val zoom = remember(photo.id) { ZoomState() }
+        Dialog(onDismissRequest = { selected = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Column(Modifier.fillMaxWidth(0.94f).clip(RoundedCornerShape(20.dp)).background(SurfaceC).padding(12.dp)) {
+                Box(
+                    Modifier.fillMaxWidth().height(480.dp).clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black).zoomable(zoom)
+                ) {
+                    AsyncImage(
+                        model = photo.uri, contentDescription = null, contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().zoomed(zoom)
+                    )
+                }
+                Text(
+                    "Pinch or double-tap to zoom",
+                    color = Color.White.copy(alpha = 0.45f), fontSize = 11.sp,
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp)
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
                 Text("Move to", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -6,6 +6,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -15,10 +16,14 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 
 enum class Pile { DELETE, KEEP, MAYBE }
 
-data class Photo(val id: Long, val uri: Uri)
+data class Photo(val id: Long, val uri: Uri, val size: Long = 0L, val dateAdded: Long = 0L)
+
+/** A set of photos whose file bytes are identical (same SHA-256). Oldest first. */
+data class DupGroup(val hash: String, val photos: List<Photo>)
 
 private data class HistoryEntry(val id: Long, val previous: Pile?, val wasSkip: Boolean)
 
@@ -38,6 +43,18 @@ class PhotoViewModel(app: Application) : AndroidViewModel(app) {
     val decisions = mutableStateMapOf<Long, Pile>()
     private val skippedMaybes = mutableStateListOf<Long>()
     private val history = ArrayDeque<HistoryEntry>()
+
+    var dupScanning by mutableStateOf(false)
+        private set
+    var dupScanned by mutableStateOf(false)
+        private set
+    var dupProgress by mutableIntStateOf(0)
+        private set
+    var dupTotal by mutableIntStateOf(0)
+        private set
+    var dupGroups by mutableStateOf<List<DupGroup>>(emptyList())
+        private set
+    private val hashCache = HashMap<Long, String>()
 
     init {
         prefs.all.forEach { (key, value) ->
@@ -107,9 +124,70 @@ class PhotoViewModel(app: Application) : AndroidViewModel(app) {
         val set = ids.toHashSet()
         set.forEach { setPile(it, null) }
         allPhotos = allPhotos.filter { it.id !in set }
+        set.forEach { hashCache.remove(it) }
+        dupGroups = dupGroups.map { g -> g.copy(photos = g.photos.filter { it.id !in set }) }
+            .filter { it.photos.size > 1 }
         history.clear()
         canUndo = false
     }
+
+    /** Finds exact duplicates: only files sharing a byte size get hashed, then grouped by SHA-256. */
+    fun scanDuplicates() {
+        if (dupScanning) return
+        dupScanning = true
+        viewModelScope.launch {
+            val candidates = allPhotos.filter { it.size > 0 }
+                .groupBy { it.size }.values.filter { it.size > 1 }.flatten()
+            dupTotal = candidates.size
+            dupProgress = 0
+            val groups = withContext(Dispatchers.IO) {
+                val byHash = HashMap<String, MutableList<Photo>>()
+                candidates.forEachIndexed { i, p ->
+                    val h = hashCache[p.id] ?: sha256(p.uri)?.also { hashCache[p.id] = it }
+                    if (h != null) byHash.getOrPut(h) { mutableListOf() }.add(p)
+                    dupProgress = i + 1
+                }
+                byHash.filterValues { it.size > 1 }
+                    .map { (h, list) -> DupGroup(h, list.sortedBy { it.dateAdded }) }
+                    .sortedByDescending { it.photos.size }
+            }
+            dupGroups = groups
+            dupScanning = false
+            dupScanned = true
+        }
+    }
+
+    /** Keeps one photo per group and sends every other copy to the Delete pile. */
+    fun markDuplicates(keepers: Map<String, Long>): Int {
+        var sent = 0
+        dupGroups.forEach { g ->
+            val keepId = keepers[g.hash] ?: g.photos.first().id
+            g.photos.forEach { p ->
+                if (p.id == keepId) {
+                    if (decisions[p.id] == Pile.DELETE) setPile(p.id, null)
+                } else if (decisions[p.id] != Pile.DELETE) {
+                    setPile(p.id, Pile.DELETE)
+                    sent++
+                }
+            }
+        }
+        history.clear()
+        canUndo = false
+        return sent
+    }
+
+    private fun sha256(uri: Uri): String? = runCatching {
+        val md = MessageDigest.getInstance("SHA-256")
+        getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        } ?: return null
+        md.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
 
     fun startOver() {
         decisions.clear()
@@ -132,16 +210,29 @@ class PhotoViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun queryPhotos(): List<Photo> {
         val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-        val projection = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DATE_ADDED)
+        val projection = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.DATE_ADDED,
+            MediaStore.MediaColumns.SIZE
+        )
         val result = ArrayList<Photo>()
         getApplication<Application>().contentResolver.query(
             collection, projection, null, null,
             "${MediaStore.Images.Media.DATE_ADDED} DESC"
         )?.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+            val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
+            val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
-                result.add(Photo(id, ContentUris.withAppendedId(collection, id)))
+                result.add(
+                    Photo(
+                        id,
+                        ContentUris.withAppendedId(collection, id),
+                        size = cursor.getLong(sizeCol),
+                        dateAdded = cursor.getLong(dateCol)
+                    )
+                )
             }
         }
         return result
